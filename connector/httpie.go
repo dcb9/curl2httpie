@@ -100,8 +100,11 @@ func Httpie2Curl(args []string) (cmdStringer fmt.Stringer, warningMessages []War
 
 	if hasData {
 		if isJSONContentType {
-			var bs []byte
-			bs, err = json.Marshal(data)
+			body, err := jsonObject(data, fieldOrder)
+			if err != nil {
+				return nil, nil, err
+			}
+			bs, err := json.Marshal(body)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -141,4 +144,45 @@ func getFileContent(filename string) ([]byte, error) {
 	}
 
 	return ioutil.ReadAll(f)
+}
+
+// jsonObject expands HTTPie object paths such as user[address][city].
+// Form fields never pass through this conversion.
+func jsonObject(data map[string]interface{}, fields []string) (map[string]interface{}, error) {
+	root := make(map[string]interface{})
+	for _, key := range fields {
+		obj := root
+		path := objectPath(key)
+		for _, part := range path[:len(path)-1] {
+			if _, ok := obj[part]; !ok {
+				obj[part] = make(map[string]interface{})
+			}
+			child, ok := obj[part].(map[string]interface{})
+			if !ok {
+				return nil, fmt.Errorf("conflicting JSON field %q", key)
+			}
+			obj = child
+		}
+		leaf := path[len(path)-1]
+		if _, ok := obj[leaf].(map[string]interface{}); ok {
+			return nil, fmt.Errorf("conflicting JSON field %q", key)
+		}
+		obj[leaf] = data[key]
+	}
+	return root, nil
+}
+
+func objectPath(key string) []string {
+	name, rest, ok := strings.Cut(key, "[")
+	if !ok || name == "" || !strings.HasSuffix(rest, "]") || strings.ContainsAny(name, "]\\") {
+		return []string{key}
+	}
+	parts := strings.Split(strings.TrimSuffix(rest, "]"), "][")
+	for _, part := range parts {
+		// Leave array notation and escaped or malformed keys untouched.
+		if strings.Trim(part, "0123456789") == "" || strings.ContainsAny(part, "[]\\") {
+			return []string{key}
+		}
+	}
+	return append([]string{name}, parts...)
 }

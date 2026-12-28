@@ -8,6 +8,18 @@ func TestHttpie2Curl(t *testing.T) {
 		want string
 	}{
 		{
+			[]string{"http", ":8080/xxx", "out_1[in_1]=value_1", "out_2[in_2]=value_2", "out_3=value_3"},
+			`curl --header 'Content-Type: application/json' --data '{"out_1":{"in_1":"value_1"},"out_2":{"in_2":"value_2"},"out_3":"value_3"}' localhost:8080/xxx`,
+		},
+		{
+			[]string{"http", "example.org", "user[name]=Sam", "user[flags][active]:=true", "user[flags][count]:=3"},
+			`curl --header 'Content-Type: application/json' --data '{"user":{"flags":{"active":true,"count":3},"name":"Sam"}}' example.org`,
+		},
+		{
+			[]string{"http", "--form", "example.org", "user[name]=Sam"},
+			`curl --data 'user[name]=Sam' example.org`,
+		},
+		{
 			[]string{"http", ":/foo"},
 			`curl localhost/foo`,
 		},
@@ -136,6 +148,25 @@ func TestHttpie2Curl(t *testing.T) {
 		want := c.want
 		if got := gotStringer.String(); got != want {
 			t.Errorf("Httpie2Curl error\ngot:\n%s\nwant:\n%s\nin:\n%#v", got, want, c.in)
+		}
+	}
+}
+
+func TestConflictingObjectFields(t *testing.T) {
+	for _, fields := range [][]string{
+		{"user=Sam", "user[name]=Sam"},
+		{"user[name]=Sam", "user=Sam"},
+	} {
+		if _, _, err := Httpie2Curl(append([]string{"http", "example.org"}, fields...)); err == nil {
+			t.Errorf("expected a conflict for %v", fields)
+		}
+	}
+}
+
+func TestNonObjectKeys(t *testing.T) {
+	for _, key := range []string{"items[]", "items[0]", "user[name]x", `user\[name\]`} {
+		if path := objectPath(key); len(path) != 1 || path[0] != key {
+			t.Errorf("unexpected object path for %q: %v", key, path)
 		}
 	}
 }
